@@ -1,0 +1,773 @@
+import React, { useState, useEffect } from "react";
+import {
+  TrendingUp,
+  DollarSign,
+  Activity,
+  AlertCircle,
+  Download,
+  ChevronRight,
+  CheckCircle,
+  FileText,
+  Award,
+} from "lucide-react";
+
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
+
+// ✅ AJUSTE O CAMINHO/NOME DA SUA LOGO AQUI
+import logoAtivaGestao from "./assets/logo-ativagestao.jpg";
+
+export default function AtivaGestaoApp() {
+  // Estados para etapas
+  const [etapaAtual, setEtapaAtual] = useState(1);
+  const [gerandoPDF, setGerandoPDF] = useState(false);
+
+  // Inputs
+  const [qtd, setQtd] = useState(50);
+  const [pesoEntrada, setPesoEntrada] = useState(300);
+  const [arrobaCompra, setArrobaCompra] = useState(280);
+  const [arrobaVenda, setArrobaVenda] = useState(310);
+  const [custoDieta, setCustoDieta] = useState(12.5);
+  const [dias, setDias] = useState(90);
+  const [gmd, setGmd] = useState(1.5);
+
+  // Resultados
+  const [resultados, setResultados] = useState({
+    pesoFinal: 0,
+    pesoFinalArrobas: 0,
+    custoTotal: 0,
+    custoBoiMagro: 0,
+    custoAlimentar: 0,
+    receitaBruta: 0,
+    lucro: 0,
+    roi: 0,
+    breakEven: 0,
+    status: "",
+  });
+
+  const formatReal = (valor) =>
+    new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(
+      Number.isFinite(valor) ? valor : 0
+    );
+
+  const formatNum = (valor, casas = 2) =>
+    new Intl.NumberFormat("pt-BR", {
+      minimumFractionDigits: casas,
+      maximumFractionDigits: casas,
+    }).format(Number.isFinite(valor) ? valor : 0);
+
+  // Cálculo
+  const calcular = () => {
+    const qtdSafe = Math.max(0, Number(qtd) || 0);
+    const pesoEntradaSafe = Math.max(0, Number(pesoEntrada) || 0);
+    const arrobaCompraSafe = Math.max(0, Number(arrobaCompra) || 0);
+    const arrobaVendaSafe = Math.max(0, Number(arrobaVenda) || 0);
+    const custoDietaSafe = Math.max(0, Number(custoDieta) || 0);
+    const diasSafe = Math.max(0, Number(dias) || 0);
+    const gmdSafe = Math.max(0, Number(gmd) || 0);
+
+    const pesoFinal = pesoEntradaSafe + gmdSafe * diasSafe;
+    const pesoFinalArrobas = pesoFinal / 30;
+
+    const custoBoiMagro = (pesoEntradaSafe / 30) * arrobaCompraSafe * qtdSafe;
+    const custoAlimentar = custoDietaSafe * diasSafe * qtdSafe;
+    const custoTotal = custoBoiMagro + custoAlimentar;
+
+    const receitaBruta = pesoFinalArrobas * arrobaVendaSafe * qtdSafe;
+    const lucro = receitaBruta - custoTotal;
+    const roi = custoTotal > 0 ? (lucro / custoTotal) * 100 : 0;
+
+    const breakEven =
+      qtdSafe > 0 && pesoFinal > 0 ? (custoTotal / qtdSafe) / (pesoFinal / 30) : 0;
+
+    const status = lucro >= 0 ? "VIÁVEL" : "RISCO DE PREJUÍZO";
+
+    setResultados({
+      pesoFinal,
+      pesoFinalArrobas,
+      custoTotal,
+      custoBoiMagro,
+      custoAlimentar,
+      receitaBruta,
+      lucro,
+      roi,
+      breakEven,
+      status,
+    });
+  };
+
+  useEffect(() => {
+    calcular();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qtd, pesoEntrada, arrobaCompra, arrobaVenda, custoDieta, dias, gmd]);
+
+  // ✅ Converte imagem importada para DataURL (para o jsPDF)
+  const toDataURL = (url) =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      img.onerror = reject;
+      img.src = url;
+    });
+
+  // PDF REAL (gerado no navegador) + LOGO
+  const gerarPDF = async () => {
+    setGerandoPDF(true);
+    try {
+      const doc = new jsPDF({ unit: "mm", format: "a4" });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 14;
+      let y = 14;
+
+      const hoje = new Date();
+      const dataEmissao = hoje.toLocaleDateString("pt-BR");
+      const nroLaudo = `ATV-${hoje.getFullYear()}${String(hoje.getMonth() + 1).padStart(
+        2,
+        "0"
+      )}${String(hoje.getDate()).padStart(2, "0")}-${String(qtd).padStart(3, "0")}`;
+
+      const ensureSpace = (need = 20) => {
+        if (y + need > pageHeight - 12) {
+          doc.addPage();
+          y = 14;
+        }
+      };
+
+      const addSectionHeader = (label) => {
+        doc.setDrawColor(46, 125, 50);
+        doc.setFillColor(46, 125, 50);
+        doc.roundedRect(margin, y, pageWidth - margin * 2, 8, 2, 2, "F");
+        doc.setTextColor(255, 255, 255);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11);
+        doc.text(label, margin + 4, y + 5.5);
+        doc.setTextColor(0, 0, 0);
+        y += 12;
+      };
+
+      // ✅ LOGO NO TOPO DO PDF (centralizada)
+      try {
+        const logoDataUrl = await toDataURL(logoAtivaGestao);
+        const logoW = 42; // ajuste fino se quiser
+        const logoH = 42;
+        const logoX = (pageWidth - logoW) / 2;
+        const logoY = y;
+
+        doc.addImage(logoDataUrl, "PNG", logoX, logoY, logoW, logoH);
+        y += logoH + 5;
+      } catch (err) {
+        // Se der algum problema com a logo, o PDF continua sem travar
+        console.warn("Não foi possível carregar a logo no PDF:", err);
+      }
+
+      // Título
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      doc.text("LAUDO TÉCNICO ZOOTÉCNICO", pageWidth / 2, y, { align: "center" });
+      y += 6;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10.5);
+      doc.text("Diagnóstico de Viabilidade Econômica para Confinamento Bovino", pageWidth / 2, y, {
+        align: "center",
+      });
+      y += 5;
+
+      doc.setFontSize(10);
+      doc.text(
+        "AtivaGestão Pecuária • Inteligência Zootécnica & Previsibilidade Financeira",
+        pageWidth / 2,
+        y,
+        { align: "center" }
+      );
+      y += 8;
+
+      // Info do laudo
+      ensureSpace(30);
+      autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        styles: { font: "helvetica", fontSize: 9, cellPadding: 2.5 },
+        head: [["Campo", "Valor"]],
+        body: [
+          ["Data de Emissão", dataEmissao],
+          ["Número do Laudo", nroLaudo],
+          ["Validade", "90 dias"],
+        ],
+        headStyles: { fillColor: [46, 125, 50] },
+        theme: "grid",
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      // Credenciais
+      ensureSpace(35);
+      autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        styles: { font: "helvetica", fontSize: 9, cellPadding: 2.5 },
+        head: [["RESPONSÁVEL TÉCNICO", ""]],
+        body: [
+          ["Nome", "Gabriel Oliveira"],
+          ["Qualificação", "Técnico em Agropecuária"],
+          ["Especialização", "Consultoria Zootécnica"],
+        ],
+        headStyles: { fillColor: [232, 245, 233], textColor: [46, 125, 50], halign: "center" },
+        columnStyles: { 0: { fontStyle: "bold", cellWidth: 55 } },
+        theme: "grid",
+      });
+      y = doc.lastAutoTable.finalY + 10;
+
+      // Seção 1
+      ensureSpace(40);
+      addSectionHeader("1. CARACTERIZAÇÃO DO REBANHO");
+      autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        styles: { font: "helvetica", fontSize: 9, cellPadding: 2.2 },
+        head: [["Parâmetro", "Valor", "Unidade"]],
+        body: [
+          ["Quantidade de Animais", String(qtd), "cabeças"],
+          ["Peso Médio de Entrada", formatNum(pesoEntrada, 1), "kg"],
+          ["Peso Final Projetado", formatNum(resultados.pesoFinal, 1), "kg"],
+          ["Peso Final em Arrobas", formatNum(resultados.pesoFinalArrobas, 2), "@"],
+          ["Ganho Total por Animal", formatNum(resultados.pesoFinal - pesoEntrada, 1), "kg"],
+        ],
+        headStyles: { fillColor: [46, 125, 50] },
+        theme: "grid",
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      // Seção 2
+      ensureSpace(55);
+      addSectionHeader("2. ANÁLISE NUTRICIONAL E DESEMPENHO ZOOTÉCNICO");
+      let classificacao = "EXCELENTE";
+      if (gmd < 1.2) classificacao = "CRÍTICO";
+      else if (gmd < 1.6) classificacao = "ADEQUADO";
+
+      autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        styles: { font: "helvetica", fontSize: 9, cellPadding: 2.2 },
+        head: [["Indicador", "Valor", "Classificação/Obs."]],
+        body: [
+          ["GMD - Ganho Médio Diário", `${formatNum(gmd, 3)} kg/dia`, classificacao],
+          ["Período de Confinamento", `${dias} dias`, ""],
+          ["Custo Diário de Alimentação", `${formatReal(custoDieta)}`, "por animal"],
+          ["Ganho Total Previsto", `${formatNum(gmd * dias, 1)} kg`, "por animal"],
+        ],
+        headStyles: { fillColor: [46, 125, 50] },
+        theme: "grid",
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      // Seção 3
+      ensureSpace(70);
+      addSectionHeader("3. VIABILIDADE ECONÔMICO-FINANCEIRA");
+      autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        styles: { font: "helvetica", fontSize: 9, cellPadding: 2.2 },
+        head: [["Descrição", "Valor Total (R$)", "Valor/Animal (R$)"]],
+        body: [
+          [
+            "Custo - Aquisição Boi Magro",
+            formatReal(resultados.custoBoiMagro),
+            formatReal(resultados.custoBoiMagro / Math.max(qtd, 1)),
+          ],
+          [
+            "Custo - Alimentação Total",
+            formatReal(resultados.custoAlimentar),
+            formatReal(resultados.custoAlimentar / Math.max(qtd, 1)),
+          ],
+          [
+            "CUSTO TOTAL OPERACIONAL",
+            formatReal(resultados.custoTotal),
+            formatReal(resultados.custoTotal / Math.max(qtd, 1)),
+          ],
+          [
+            "Receita Bruta Projetada",
+            formatReal(resultados.receitaBruta),
+            formatReal(resultados.receitaBruta / Math.max(qtd, 1)),
+          ],
+          [
+            "RESULTADO LÍQUIDO",
+            formatReal(resultados.lucro),
+            formatReal(resultados.lucro / Math.max(qtd, 1)),
+          ],
+          ["ROI (Retorno s/ Investimento)", `${formatNum(resultados.roi, 2)}%`, ""],
+        ],
+        headStyles: { fillColor: [46, 125, 50] },
+        theme: "grid",
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      // Seção 4
+      ensureSpace(40);
+      addSectionHeader("4. ANÁLISE DE RISCO E PONTO DE EQUILÍBRIO");
+
+      const margem = arrobaVenda - resultados.breakEven;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+
+      const textoBE =
+        `BREAK-EVEN: valor mínimo de ${formatReal(resultados.breakEven)}/@. ` +
+        `Preço projetado: ${formatReal(arrobaVenda)}/@. ` +
+        `Margem de segurança: ${formatReal(margem)}/@ (${margem >= 0 ? "positiva" : "NEGATIVA - RISCO"}).`;
+
+      const splitBE = doc.splitTextToSize(textoBE, pageWidth - margin * 2);
+      doc.text(splitBE, margin, y);
+      y += splitBE.length * 5 + 6;
+
+      // Seção 5
+      ensureSpace(65);
+      addSectionHeader("5. PARECER TÉCNICO ESPECIALIZADO");
+
+      const conclusao =
+        resultados.lucro >= 0
+          ? resultados.roi < 20
+            ? "PROJETO VIÁVEL"
+            : "PROJETO ALTAMENTE VIÁVEL"
+          : "PROJETO INVIÁVEL - ALTO RISCO";
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.text(conclusao, margin, y);
+      y += 6;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+
+      const recs = [
+        `1. Manejo Nutricional: monitoramento diário do GMD (${formatNum(gmd, 3)} kg/dia) e ajustes de dieta conforme desempenho.`,
+        "2. Controle de Custos: registrar consumo/dia e revisar ingredientes para reduzir custo sem perder ganho.",
+        "3. Gestão de Risco: acompanhar oscilações da arroba e estratégias de venda/trava quando possível.",
+        "4. Sanidade Animal: programa preventivo e observação diária (apetite, fezes, locomoção, casco).",
+        "5. Bem-estar: água limpa, conforto térmico, cocho dimensionado e manejo de baixo estresse.",
+      ];
+
+      recs.forEach((t) => {
+        ensureSpace(12);
+        const lines = doc.splitTextToSize(t, pageWidth - margin * 2);
+        doc.text(lines, margin, y);
+        y += lines.length * 5 + 2;
+      });
+      y += 4;
+
+      // Seção 6
+      ensureSpace(45);
+      addSectionHeader("6. CONCLUSÃO FINAL");
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+
+      const textoFinal =
+        resultados.lucro >= 0
+          ? "ATESTO a viabilidade técnica e econômica do projeto de confinamento apresentado, nas condições e parâmetros informados."
+          : "ATESTO que o projeto NÃO APRESENTA viabilidade econômica nas condições atuais. Recomenda-se revisão de custos, desempenho e/ou cenário de venda.";
+
+      const splitFinal = doc.splitTextToSize(textoFinal, pageWidth - margin * 2);
+      doc.text(splitFinal, margin, y);
+      y += splitFinal.length * 5 + 18;
+
+      // Assinatura
+      ensureSpace(35);
+      doc.setDrawColor(0);
+      doc.line(margin, y, pageWidth - margin, y);
+      y += 6;
+
+      doc.setFont("helvetica", "bold");
+      doc.text("Gabriel Oliveira", pageWidth / 2, y, { align: "center" });
+      y += 5;
+
+      doc.setFont("helvetica", "normal");
+      doc.text("Técnico em Agropecuária • Consultoria Zootécnica", pageWidth / 2, y, {
+        align: "center",
+      });
+      y += 5;
+
+      doc.text(dataEmissao, pageWidth / 2, y, { align: "center" });
+
+      // Salvar
+      const fileName = `Laudo_Tecnico_AtivaGestao_${nroLaudo}.pdf`;
+      doc.save(fileName);
+    } catch (e) {
+      console.error(e);
+      alert("❌ Erro ao gerar PDF. Verifique se 'jspdf' e 'jspdf-autotable' estão instalados.");
+    } finally {
+      setGerandoPDF(false);
+    }
+  };
+
+  const etapas = [
+    { num: 1, titulo: "Dados do Lote", icon: Activity },
+    { num: 2, titulo: "Mercado", icon: DollarSign },
+    { num: 3, titulo: "Zootecnia", icon: TrendingUp },
+    { num: 4, titulo: "Diagnóstico", icon: CheckCircle },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 p-4">
+      {/* HEADER COM LOGO */}
+      <div className="bg-gradient-to-r from-green-700 to-green-600 text-white rounded-xl p-8 mb-8 shadow-2xl">
+        <div className="max-w-4xl mx-auto">
+          <div className="flex items-center justify-center gap-3 mb-3">
+            {/* ✅ Logo no app */}
+            <img
+              src={logoAtivaGestao}
+              alt="AtivaGestão Pecuária"
+              className="w-14 h-14 object-contain bg-white/10 rounded-lg p-1"
+            />
+            <h1 className="text-4xl font-bold">AtivaGestão</h1>
+          </div>
+          <p className="text-center text-lg opacity-95">Simulador de Viabilidade Econômica</p>
+          <p className="text-center text-sm mt-2 opacity-80">
+            Inteligência Zootécnica & Previsibilidade Financeira
+          </p>
+        </div>
+      </div>
+
+      <div className="max-w-4xl mx-auto mb-10">
+        <div className="flex justify-between items-center">
+          {etapas.map((etapa, idx) => {
+            const Icon = etapa.icon;
+            const isActive = etapaAtual === etapa.num;
+            const isCompleted = etapaAtual > etapa.num;
+
+            return (
+              <React.Fragment key={etapa.num}>
+                <div className="flex flex-col items-center">
+                  <div
+                    className={`w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all ${
+                      isCompleted
+                        ? "bg-green-600 scale-110"
+                        : isActive
+                        ? "bg-green-500 scale-125"
+                        : "bg-gray-300"
+                    } text-white`}
+                  >
+                    <Icon size={28} />
+                  </div>
+                  <span
+                    className={`text-xs mt-2 font-semibold ${
+                      isActive ? "text-green-700 text-sm" : "text-gray-500"
+                    }`}
+                  >
+                    {etapa.titulo}
+                  </span>
+                </div>
+
+                {idx < etapas.length - 1 && (
+                  <div
+                    className={`flex-1 h-2 mx-2 rounded-full ${
+                      isCompleted ? "bg-green-600" : "bg-gray-300"
+                    } transition-all`}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="max-w-2xl mx-auto">
+        {etapaAtual === 1 && (
+          <div className="bg-white rounded-xl p-8 shadow-xl">
+            <div className="flex items-center gap-3 mb-6">
+              <Activity className="text-green-600" size={32} />
+              <h2 className="text-2xl font-bold text-gray-800">Etapa 1: Dados do Lote</h2>
+            </div>
+
+            <div className="space-y-6">
+              <div className="bg-blue-50 p-4 rounded-lg border-l-4 border-blue-500">
+                <label className="block text-sm font-bold text-blue-900 mb-2">
+                  📊 Quantidade de Animais (cabeças)
+                </label>
+                <input
+                  type="number"
+                  value={qtd}
+                  onChange={(e) => setQtd(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-blue-300 rounded-lg focus:border-blue-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 50"
+                />
+                <p className="text-xs text-blue-700 mt-2">Total de animais no lote</p>
+              </div>
+
+              <div className="bg-purple-50 p-4 rounded-lg border-l-4 border-purple-500">
+                <label className="block text-sm font-bold text-purple-900 mb-2">
+                  ⚖️ Peso Médio de Entrada (kg)
+                </label>
+                <input
+                  type="number"
+                  value={pesoEntrada}
+                  onChange={(e) => setPesoEntrada(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-purple-300 rounded-lg focus:border-purple-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 300"
+                />
+                <p className="text-xs text-purple-700 mt-2">
+                  ≈ {(pesoEntrada / 30).toFixed(2)} arrobas por animal
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setEtapaAtual(2)}
+              className="mt-8 w-full bg-gradient-to-r from-green-600 to-green-500 text-white py-4 rounded-lg font-bold text-lg hover:from-green-700 hover:to-green-600 transition shadow-lg flex items-center justify-center gap-2"
+            >
+              Continuar <ChevronRight size={24} />
+            </button>
+          </div>
+        )}
+
+        {etapaAtual === 2 && (
+          <div className="bg-white rounded-xl p-8 shadow-xl">
+            <div className="flex items-center gap-3 mb-6">
+              <DollarSign className="text-green-600" size={32} />
+              <h2 className="text-2xl font-bold text-gray-800">Etapa 2: Dados de Mercado</h2>
+            </div>
+
+            <div className="space-y-6">
+              <div className="bg-red-50 p-4 rounded-lg border-l-4 border-red-500">
+                <label className="block text-sm font-bold text-red-900 mb-2">
+                  💸 Valor da Arroba - COMPRA (R$)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={arrobaCompra}
+                  onChange={(e) => setArrobaCompra(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-red-300 rounded-lg focus:border-red-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 280.00"
+                />
+                <p className="text-xs text-red-700 mt-2">Preço de compra do boi magro</p>
+              </div>
+
+              <div className="bg-green-50 p-4 rounded-lg border-l-4 border-green-500">
+                <label className="block text-sm font-bold text-green-900 mb-2">
+                  💰 Valor da Arroba - VENDA (R$)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={arrobaVenda}
+                  onChange={(e) => setArrobaVenda(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-green-300 rounded-lg focus:border-green-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 310.00"
+                />
+                <p className="text-xs text-green-700 mt-2">
+                  Margem bruta: {formatReal(arrobaVenda - arrobaCompra)}/arroba
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-4 mt-8">
+              <button
+                onClick={() => setEtapaAtual(1)}
+                className="flex-1 bg-gray-300 text-gray-700 py-4 rounded-lg font-bold hover:bg-gray-400 transition shadow"
+              >
+                ← Voltar
+              </button>
+              <button
+                onClick={() => setEtapaAtual(3)}
+                className="flex-1 bg-gradient-to-r from-green-600 to-green-500 text-white py-4 rounded-lg font-bold hover:from-green-700 hover:to-green-600 transition shadow-lg flex items-center justify-center gap-2"
+              >
+                Continuar <ChevronRight size={24} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {etapaAtual === 3 && (
+          <div className="bg-white rounded-xl p-8 shadow-xl">
+            <div className="flex items-center gap-3 mb-6">
+              <TrendingUp className="text-green-600" size={32} />
+              <h2 className="text-2xl font-bold text-gray-800">Etapa 3: Parâmetros Zootécnicos</h2>
+            </div>
+
+            <div className="space-y-6">
+              <div className="bg-orange-50 p-4 rounded-lg border-l-4 border-orange-500">
+                <label className="block text-sm font-bold text-orange-900 mb-2">
+                  🌾 Custo da Dieta (R$/dia por animal)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={custoDieta}
+                  onChange={(e) => setCustoDieta(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-orange-300 rounded-lg focus:border-orange-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 12.50"
+                />
+                <p className="text-xs text-orange-700 mt-2">Custo diário de alimentação</p>
+              </div>
+
+              <div className="bg-indigo-50 p-4 rounded-lg border-l-4 border-indigo-500">
+                <label className="block text-sm font-bold text-indigo-900 mb-2">
+                  📅 Período de Confinamento (dias)
+                </label>
+                <input
+                  type="number"
+                  value={dias}
+                  onChange={(e) => setDias(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-indigo-300 rounded-lg focus:border-indigo-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 90"
+                />
+                <p className="text-xs text-indigo-700 mt-2">Tempo total no cocho</p>
+              </div>
+
+              <div className="bg-emerald-50 p-4 rounded-lg border-l-4 border-emerald-500">
+                <label className="block text-sm font-bold text-emerald-900 mb-2">
+                  📈 GMD - Ganho Médio Diário (kg/dia)
+                </label>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={gmd}
+                  onChange={(e) => setGmd(parseFloat(e.target.value) || 0)}
+                  className="w-full px-4 py-3 border-2 border-emerald-300 rounded-lg focus:border-emerald-600 focus:outline-none text-xl font-semibold"
+                  placeholder="Ex: 1.500"
+                />
+                <p className="text-xs text-emerald-700 mt-2">
+                  Ganho total: {(gmd * dias).toFixed(1)} kg em {dias} dias
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-4 mt-8">
+              <button
+                onClick={() => setEtapaAtual(2)}
+                className="flex-1 bg-gray-300 text-gray-700 py-4 rounded-lg font-bold hover:bg-gray-400 transition shadow"
+              >
+                ← Voltar
+              </button>
+              <button
+                onClick={() => setEtapaAtual(4)}
+                className="flex-1 bg-gradient-to-r from-green-600 to-green-500 text-white py-4 rounded-lg font-bold hover:from-green-700 hover:to-green-600 transition shadow-lg flex items-center justify-center gap-2"
+              >
+                Ver Diagnóstico <ChevronRight size={24} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {etapaAtual === 4 && (
+          <div className="space-y-6">
+            <div className="bg-gradient-to-r from-green-700 to-green-600 text-white rounded-xl p-6 shadow-lg">
+              <div className="flex items-center gap-3 mb-3">
+                <Award size={32} />
+                <div>
+                  <h3 className="text-xl font-bold">Diagnóstico Técnico Especializado</h3>
+                  <p className="text-sm opacity-90">Gabriel Oliveira</p>
+                </div>
+              </div>
+              <p className="text-sm opacity-80">Técnico em Agropecuária e Consultoria Zootécnica</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="bg-white rounded-xl p-6 shadow-lg border-l-4 border-blue-500 hover:shadow-xl transition">
+                <div className="flex items-center gap-2 mb-2">
+                  <Activity className="text-blue-500" size={20} />
+                  <p className="text-xs text-gray-500 uppercase font-bold">Peso Final</p>
+                </div>
+                <p className="text-3xl font-bold text-gray-800">{resultados.pesoFinal.toFixed(0)} kg</p>
+                <p className="text-sm text-gray-600 mt-1">{resultados.pesoFinalArrobas.toFixed(2)} arrobas</p>
+              </div>
+
+              <div className="bg-white rounded-xl p-6 shadow-lg border-l-4 border-red-500 hover:shadow-xl transition">
+                <div className="flex items-center gap-2 mb-2">
+                  <AlertCircle className="text-red-500" size={20} />
+                  <p className="text-xs text-gray-500 uppercase font-bold">Custo Total</p>
+                </div>
+                <p className="text-2xl font-bold text-gray-800">{formatReal(resultados.custoTotal)}</p>
+                <p className="text-xs text-gray-600 mt-1">{formatReal(resultados.custoTotal / Math.max(qtd, 1))}/animal</p>
+              </div>
+
+              <div className="bg-white rounded-xl p-6 shadow-lg border-l-4 border-green-500 hover:shadow-xl transition">
+                <div className="flex items-center gap-2 mb-2">
+                  <TrendingUp className="text-green-500" size={20} />
+                  <p className="text-xs text-gray-500 uppercase font-bold">Receita</p>
+                </div>
+                <p className="text-2xl font-bold text-gray-800">{formatReal(resultados.receitaBruta)}</p>
+                <p className="text-xs text-gray-600 mt-1">Bruta projetada</p>
+              </div>
+
+              <div className="bg-white rounded-xl p-6 shadow-lg border-l-4 border-yellow-500 hover:shadow-xl transition">
+                <div className="flex items-center gap-2 mb-2">
+                  <DollarSign className="text-yellow-600" size={20} />
+                  <p className="text-xs text-gray-500 uppercase font-bold">Lucro</p>
+                </div>
+                <p className={`text-2xl font-bold ${resultados.lucro >= 0 ? "text-green-600" : "text-red-600"}`}>
+                  {formatReal(resultados.lucro)}
+                </p>
+                <p className="text-xs text-gray-600 mt-1">ROI: {resultados.roi.toFixed(1)}%</p>
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-r from-blue-600 to-blue-500 rounded-xl p-6 text-white shadow-xl">
+              <div className="flex items-start gap-4 mb-4">
+                <Award size={40} className="flex-shrink-0" />
+                <div>
+                  <h3 className="text-xl font-bold mb-2">Laudo Técnico Profissional Completo</h3>
+                  <p className="text-sm opacity-90">
+                    PDF oficial com sua logo, análise detalhada, 6 seções, recomendações e assinatura.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={gerarPDF}
+                disabled={gerandoPDF}
+                className="w-full bg-white text-blue-600 py-4 rounded-lg font-bold text-lg hover:bg-blue-50 transition shadow-lg flex items-center justify-center gap-3 disabled:opacity-50"
+              >
+                {gerandoPDF ? (
+                  <>⏳ Gerando PDF...</>
+                ) : (
+                  <>
+                    <Download size={24} />
+                    Baixar Laudo Técnico Zootécnico (PDF)
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="flex gap-4">
+              <button
+                onClick={() => setEtapaAtual(3)}
+                className="flex-1 bg-gray-300 text-gray-700 py-4 rounded-lg font-bold hover:bg-gray-400 transition shadow"
+              >
+                ← Ajustar Parâmetros
+              </button>
+              <button
+                onClick={() => {
+                  setEtapaAtual(1);
+                  setQtd(50);
+                  setPesoEntrada(300);
+                  setArrobaCompra(280);
+                  setArrobaVenda(310);
+                  setCustoDieta(12.5);
+                  setDias(90);
+                  setGmd(1.5);
+                }}
+                className="flex-1 bg-gradient-to-r from-green-600 to-green-500 text-white py-4 rounded-lg font-bold hover:from-green-700 hover:to-green-600 transition shadow-lg"
+              >
+                🔄 Nova Simulação
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-12 text-center text-sm text-gray-500">
+        <p className="font-semibold">Gabriel Oliveira</p>
+        <p>Técnico em Agropecuária e Consultoria Zootécnica</p>
+      </div>
+    </div>
+  );
+}
